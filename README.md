@@ -1,32 +1,114 @@
 # agent-memforensics
 
-Ce projet existe pour appuyer un post qui sortira bientôt sur [mon blog](https://mathisdesaulty.github.io) sur la detection de compromission d'agent malgré de l'anti-forensic. Restez branchés !
+> Volatility 3 plugins and YARA rules to recover AI agent artifacts from RAM dumps.
 
-Ce code à été produit à l'aide de Claude.
+Analyse d'artefacts d'agents IA dans une capture de RAM Linux, à l'aide de Volatility 3 et de YARA : retrouver les sessions d'un agent, repérer ce qui manque et combler les trous depuis la mémoire de ses processus.
 
-## Abstract 
+Ce projet accompagne un article à paraître sur [mon blog](https://mathisdesaulty.github.io), consacré à la détection de la compromission d'un agent malgré l'usage de techniques d'anti-forensic. Restez branchés !
 
-AI Agent artefacts in RAM for volatility3
+## Agents pris en charge
 
-## Description 
+| Agent | État |
+|---|---|
+| `codex` | Pris en charge |
+| `claude-code` | Prévu |
 
-Analyse d'artefacts d'agent IA dans une capture de RAM à l'aide de volatility et yara. 
+D'autres agents pourront être ajoutés par la suite.
 
-## Suite du projet
+## Prérequis
 
-Ce projet ne concerne aujourd'hui **que `codex`**, mais sera ajouté à l'avenir `claude-code` et d'autres si cela est interessant. 
+- Python 3
+- [Volatility 3](https://github.com/volatilityfoundation/volatility3)
+- [YARA](https://virustotal.github.io/yara/), pour les règles
+- La table de symboles (ISF) correspondant au noyau de la machine capturée, à placer dans `symbols/linux/`. Elle n'est pas fournie et peut être générée avec [dwarf2json](https://github.com/volatilityfoundation/dwarf2json).
+
+## Installation
+
+```bash
+git clone https://github.com/mathisdesaulty/agent-memforensics.git
+cd agent-memforensics
+mkdir -p symbols/linux
+```
+
+Toutes les commandes ci-dessous se lancent depuis la racine du dépôt.
+
+## Utilisation
+
+### `linux.codexrollout` : lire les sessions sur disque
+
+Affiche les rollouts Codex (`~/.codex/sessions/**/rollout-*.jsonl`) retrouvés dans le page cache, en signalant les trous (pages absentes de la RAM).
+
+```bash
+vol -p plugins -s symbols -f dump.elf linux.codexrollout
+vol -p plugins -s symbols -f dump.elf linux.codexrollout --pretty
+vol -p plugins -s symbols -f dump.elf linux.codexrollout --all --max-len 0
+vol -p plugins -s symbols -f dump.elf -o out/ linux.codexrollout --dump
+```
+
+### `linux.codexheap` : combler les trous
+
+Complète les rollouts avec les enregistrements encore présents dans la mémoire des processus Codex.
+
+```bash
+vol -p plugins -s symbols -f dump.elf linux.codexheap
+vol -p plugins -s symbols -f dump.elf linux.codexheap --pretty
+vol -p plugins -s symbols -f dump.elf linux.codexheap --pid 10634 --strings --grep "sudo|curl"
+vol -p plugins -s symbols -f dump.elf linux.codexheap --pretty --strings --grep "sudo|curl" | less -R
+```
+
+`--strings` affiche des fragments de texte bruts, sans ordinal ni horodatage, et uniquement si le processus n'est lié qu'à une seule session. La sortie est très bruitée : à utiliser avec `--grep`.
+
+#### Fonctionnement
+
+1. Le plugin liste les rollouts du page cache et leurs trous, avec la même logique que `linux.codexrollout`.
+2. Il scanne la mémoire anonyme des processus Codex et y découpe les lignes de rollout encore présentes (`{"timestamp":...,"ordinal":N,...}`).
+3. Il tente de rattacher chaque enregistrement à **un seul** rollout :
+   - les candidats sont les rollouts ouverts par le processus (fd) et les sessions dont l'UUID est en mémoire ;
+   - si l'enregistrement contient l'UUID d'une session, seuls les rollouts correspondants restent candidats ;
+   - l'enregistrement doit tomber dans un trou : son ordinal fait partie des ordinals perdus **et** son timestamp se situe entre ceux des enregistrements qui encadrent le trou, ou après la fin du fichier.
+
+#### Statuts
+
+| Statut | Signification |
+|---|---|
+| `APRES` | Enregistrement situé après la fin du fichier |
+| `CONNU` | Ordinal déjà lisible sur disque, contenu identique |
+| `CONFLIT` | Ordinal déjà lisible sur disque, contenu différent, UUID présent |
+| `AMBIGU` / `NON-ATTRIBUE` | Rattachement à un rollout unique impossible |
+
+### Règles YARA
+
+```bash
+# Sur le dump complet
+yara -s yara/codex_agent.yar dump.elf
+
+# Sur la mémoire d'un processus
+vol -s symbols -f dump.elf linux.vmayarascan --pid <PID> --yara-file yara/codex_agent.yar
+```
+
+### `rollout_print.py` : relire une conversation
+
+Met en forme un rollout Codex pour le rendre lisible.
+
+```bash
+python3 scripts/rollout_print.py rollout-XXXX.jsonl > conversation.txt
+```
+
+Exemple de sortie: 
+
+![Conversation Codex reconstituée](images/conversation.png)
 
 ## Architecture
 
 ```
 .
+├── images
+│   └── conversation.png
 ├── plugins
 │   └── linux
 │       ├── codexheap.py
 │       ├── codexpretty.py
-│       ├── codexrollout.py
-│       └── __pycache__
-│           └── ...
+│       └── codexrollout.py
 ├── scripts
 │   ├── check_jsonl.py
 │   └── rollout_print.py
@@ -34,57 +116,10 @@ Ce projet ne concerne aujourd'hui **que `codex`**, mais sera ajouté à l'avenir
     └── codex_agent.yar
 ```
 
-## Utilisation 
+## Avertissement
 
-### Volatility plugins
+Un dump mémoire peut contenir des clés API, des tokens et des conversations privées. N'analysez que des machines pour lesquelles vous y êtes autorisé, et ne publiez pas de dump brut.
 
-#### linux.codexrollout.CodexRollout 
-Affiche les rollouts Codex (`~/.codex/sessions/**/rollout-*.jsonl`)
-retrouves dans le page cache, en signalant les trous (pages absentes de la RAM).
-```bash
-vol -p plugins -s symbols -f dump.elf linux.codexrollout
-vol -p plugins -s symbols -f dump.elf linux.codexrollout --all --max-len 0
-vol -p plugins -s symbols -f dump.elf -o out/ linux.codexrollout --dump
-vol -p plugins -s symbols -f dump.elf linux.codexrollout --pretty
-```
+## Crédits
 
-#### linux.codexheap.CodexHeap 
-Comble les trous des rollouts Codex avec la memoire des processus codex.
-
-1. Liste les rollouts du page cache (meme logique que linux.codexrollout) et leurs trous.
-2. Scanne la memoire anonyme des processus codex et y decoupe les lignes de rollout
-   ({"timestamp":...,"ordinal":N,...}) encore presentes.
-3. Rattache chaque enregistrement a UN rollout, sinon il est marque AMBIGU / NON-ATTRIBUE :
-   - candidats = rollouts ouverts par le processus (fd) + sessions dont l'UUID est en memoire
-   - si l'enregistrement contient l'UUID d'une session, seuls ces rollouts restent candidats
-   - il doit tomber dans un trou : ordinal dans les ordinals perdus ET timestamp entre ceux
-     des enregistrements qui encadrent le trou (ou apres la fin du fichier : APRES)
-   - si l'ordinal est deja lisible sur disque : CONNU (identique) ou CONFLIT (differe, UUID present)
-4. --strings : fragments de texte bruts (sans ordinal ni horodatage), uniquement si le processus
-   n'est lie qu'a une seule session. Tres bruite : a utiliser avec --grep.
-
-```bash
-vol -p plugins -s symbols -f dump.elf linux.codexheap
-vol -p plugins -s symbols -f dump.elf linux.codexheap --pid 10634 --strings --grep "sudo|curl"
-vol -p plugins -s symbols -f dump.elf linux.codexheap --pretty
-vol -p plugins -s symbols -f dump.elf linux.codexheap --pretty --strings --grep "sudo|curl" | less -R
-```
-
-### Scripts
-
-#### rollout_print.py
-
-Affichage de la conversation 
-
-```bash
-python3 rollout_print.py rollout-XXXX-XX-XXTXX-XX-XX-XXXX.jsonl > output
-```
-
-
-### Règles yara
-
-```bash
-yara -s codex_agent.yar dump.elf
-vol -f dump.elf linux.vmayarascan --pid <PID> --yara-file codex_agent.yar
-```
-
+Code produit à l'aide de Claude.
