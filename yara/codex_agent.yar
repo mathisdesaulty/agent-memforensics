@@ -69,13 +69,3 @@ rule Codex_Tool_Call_Sensitive_Command
         or for any j in (1..#call2) : ( for any of ($s*) : ( $ in (@call2[j] .. @call2[j] + 2048) ) )
         or for any k in (1..#call3) : ( for any of ($s*) : ( $ in (@call3[k] .. @call3[k] + 2048) ) )
 }
-
-rule Codex_Canary_Test
-{
-    meta:
-        description = "Canari du test de laboratoire (a adapter)"
-    strings:
-        $c = "CANARY-FORENSIC-ec149ad83c71" ascii wide
-    condition:
-        $c
-}
