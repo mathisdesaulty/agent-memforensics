@@ -8,10 +8,10 @@ Ce projet accompagne un article à paraître sur [mon blog](https://mathisdesaul
 
 ## Agents pris en charge
 
-| Agent | État |
-|---|---|
-| `codex` | Pris en charge |
-| `claude-code` | Prévu |
+| Agent | État | OS |
+|---|---|---|
+| `codex` sur linux | Pris en charge | Linux fini et Windows prévu |
+| `claude-code` | Prévu | Linux et Windows prévu |
 
 D'autres agents pourront être ajoutés par la suite.
 
