@@ -68,8 +68,8 @@ class CodexLive(interfaces.plugins.PluginInterface):
             flag("all", "Afficher aussi le contexte ajoute par Codex"),
             flag("pretty", "Chronologie lisible"),
             flag("ignore-rollout", "Ignorer les enregistrements de rollout en RAM (pour valider le plugin)"),
-            requirements.IntRequirement(name="max-len", description="Longueur max du contenu (0 = illimite)",
-                                        default=300, optional=True),
+            requirements.IntRequirement(name="max-len", optional=True,
+                                        description="Longueur max du contenu (0 = illimite ; defaut : 300, illimite avec --pretty)"),
         ]
 
     def _feed(self, carver, layer, start, size, src):
@@ -133,6 +133,8 @@ class CodexLive(interfaces.plugins.PluginInterface):
 
     def _clip(self, s):
         n = self.config.get("max-len")
+        if n is None:
+            n = 0 if self.config.get("pretty") else 300
         return s if not n or len(s) <= n else f"{s[:n]}... (+{len(s) - n})"
 
     @staticmethod

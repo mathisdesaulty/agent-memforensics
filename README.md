@@ -51,6 +51,8 @@ vol -p plugins -s symbols -f dump.elf linux.codexlive --pretty
 vol -p plugins -s symbols -f dump.elf linux.codexlive --physical --pretty
 ```
 
+`--pretty` affiche les textes en entier. Sans `--pretty`, le tableau les coupe et indique le nombre de caractères cachés, par exemple `... (+750)` : ajoutez `--max-len 0` pour tout voir. Pour raccourcir la sortie de `--pretty`, utilisez `--max-len N` avec `codexlive` et `--truncate N` avec les deux autres plugins.
+
 Ajoutez `-h` après le nom d'un plugin pour voir toutes ses options.
 
 ### Lire la sortie de `codexlive`
@@ -64,6 +66,8 @@ Chaque commande a un niveau de preuve, du plus fort au plus faible :
 | `REPONDUE` | Le script qui la contient a répondu |
 | `TRANSMISE` | Envoyée à l'outil, sans résultat retrouvé |
 | `DEMANDEE` | Écrite par le modèle, exécution non prouvée |
+
+Le contenu d'`AGENTS.md` reçu par l'agent apparaît sous le type `INSTRUCTIONS`.
 
 ### Règles YARA
 
@@ -138,6 +142,8 @@ vol -p plugins -s symbols -f dump.elf linux.codexlive --pretty
 vol -p plugins -s symbols -f dump.elf linux.codexlive --physical --pretty
 ```
 
+`--pretty` shows the full text. Without `--pretty`, the table cuts long text and shows how many characters are hidden, e.g. `... (+750)`: add `--max-len 0` to see everything. To shorten `--pretty` output, use `--max-len N` with `codexlive` and `--truncate N` with the other two plugins.
+
 Add `-h` after a plugin name to see all its options.
 
 #### Reading `codexlive` output
@@ -151,6 +157,8 @@ Plugin output is in French. Each command has a level of evidence, from strongest
 | `REPONDUE` (answered) | The script containing it returned a response |
 | `TRANSMISE` (sent) | Sent to the tool, no result found |
 | `DEMANDEE` (requested) | Written by the model, execution not proven |
+
+The `AGENTS.md` content received by the agent is shown with the type `INSTRUCTIONS`.
 
 #### YARA rules
 

@@ -144,7 +144,7 @@ class CodexHeap(interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(name="pretty", description="Chronologie lisible disque + RAM (style rollout_print.py)",
                                             default=False, optional=True),
             requirements.IntRequirement(name="truncate", description="--pretty : coupe les textes a N caracteres (0 = jamais)",
-                                        default=3000, optional=True),
+                                        default=0, optional=True),
         ]
 
     def _tasks(self):
