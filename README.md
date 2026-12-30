@@ -1,5 +1,7 @@
 # agent-memforensics
 
+**Français** | [English](#english)
+
 Retrouver l'activité d'un agent IA (prompts, réponses, commandes, fichiers modifiés) dans un dump de RAM, même quand il n'y a plus rien sur le disque.
 
 Plugins Volatility 3 et règles YARA, pour **Codex CLI sous Linux**. Testé sur Codex 0.175.0 à 0.180.0, Debian 13. `claude-code` et Windows sont prévus.
@@ -84,3 +86,90 @@ yara -s yara/codex_agent.yar dump.elf
 ## Crédits
 
 Code produit à l'aide de Claude.
+
+---
+
+## English
+
+Recover an AI agent's activity (prompts, replies, commands, modified files) from a RAM dump, even when nothing is left on disk.
+
+Volatility 3 plugins and YARA rules for **Codex CLI on Linux**. Tested on Codex 0.175.0 to 0.180.0, Debian 13. `claude-code` and Windows support are planned.
+
+The companion article (in French) is coming soon on [my blog](https://mathisdesaulty.github.io).
+
+### Setup
+
+You need Python 3 and [Volatility 3](https://github.com/volatilityfoundation/volatility3).
+
+```bash
+git clone https://github.com/mathisdesaulty/agent-memforensics.git
+cd agent-memforensics
+mkdir -p symbols/linux
+```
+
+Put the symbol table of the captured kernel in `symbols/linux/`. You can generate it with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json).
+
+### Which plugin should I use?
+
+| Situation | Plugin |
+|---|---|
+| The session was recorded (rollout file) | `linux.codexrollout` |
+| The rollout has gaps and Codex is still running | `linux.codexheap` |
+| No rollout: deleted or `--ephemeral` | `linux.codexlive` |
+| Codex is closed | `linux.codexrollout`, then `linux.codexlive --physical` |
+
+### Usage
+
+```bash
+# Read the rollouts found in the page cache
+vol -p plugins -s symbols -f dump.elf linux.codexrollout --pretty
+
+# Extract them to out/
+mkdir -p out
+vol -p plugins -s symbols -f dump.elf -o out linux.codexrollout --dump
+
+# Fill the gaps from Codex's memory
+vol -p plugins -s symbols -f dump.elf linux.codexheap --pretty
+
+# No rollout, Codex still running
+vol -p plugins -s symbols -f dump.elf linux.codexlive --pretty
+
+# No rollout, Codex closed: search all of the RAM
+vol -p plugins -s symbols -f dump.elf linux.codexlive --physical --pretty
+```
+
+Add `-h` after a plugin name to see all its options.
+
+#### Reading `codexlive` output
+
+Plugin output is in French. Each command has a level of evidence, from strongest to weakest:
+
+| Evidence | Meaning |
+|---|---|
+| `RESULTAT` (result) | The tool's result is in memory |
+| `SHELL` | The command was passed to the shell, result not found |
+| `REPONDUE` (answered) | The script containing it returned a response |
+| `TRANSMISE` (sent) | Sent to the tool, no result found |
+| `DEMANDEE` (requested) | Written by the model, execution not proven |
+
+#### YARA rules
+
+With [YARA](https://virustotal.github.io/yara/), to spot an injection in `AGENTS.md`, risky options or sensitive commands:
+
+```bash
+yara -s yara/codex_agent.yar dump.elf
+```
+
+### Limitations
+
+- Recovery is often partial, especially for long sessions.
+- `--physical` can mix several sessions: check the timestamps (UTC).
+- A Codex update may change the format and break the plugins.
+
+### Warning
+
+**Secrets are not masked.** Dumps and plugin output may contain API keys, tokens and private conversations: review them before sharing. Only analyze machines you are authorized to examine.
+
+### Credits
+
+Code written with the help of Claude.
