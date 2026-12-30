@@ -11,6 +11,9 @@ Trois familles de traces (observees sur Codex CLI 0.175.0) :
        resultat : session, appel_id, {"chunk_id":...,"exit_code":...,"output":...}
      -> relie chaque commande a son code retour
   3. enveloppe shell : exec '/bin/bash' -c '<commande>'
+Et pour les reponses de l'agent (observe sur 0.180.0) :
+  4. historique interne : "turn_id":..,"message_id":"msg_..","text":..,"complete":true,"phase":..
+  5. sortie terminal de `codex exec` : en-tete "codex" en couleur, puis le texte (ni heure, ni identifiant)
 """
 import datetime
 import json
@@ -18,11 +21,14 @@ import re
 
 U = rb"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 ITEM_RE = re.compile(rb'\{"type":"(message|custom_tool_call_output|custom_tool_call|function_call_output|function_call|'
-                     rb'response\.output_text\.done)",')
+                     rb'response\.output_text\.done|response\.content_part\.done)",')
 PB_RE = re.compile(rb"\n\$(" + U + rb")\x12\$(" + U + rb")")
 SHELL_RE = re.compile(rb"exec '/bin/(?:ba|z|da)?sh' -l?c '((?:[^'\x00]|'\"'\"')+)'")
 THREAD_RE = re.compile(rb'\\?"thread_id\\?":\\?"(' + U + rb')\\?"[^{}\x00]{0,300}?\\?"turn_id\\?":\\?"(' + U + rb')\\?"')
 AGENT_RE = re.compile(rb'"id":"(msg_[0-9a-f]{40,60})","text":"((?:[^"\\\x00-\x1f]|\\.){1,200000})","phase":"\w+"')
+KEPT_RE = re.compile(rb'"turn_id":"(' + U + rb')","message_id":"(msg_[0-9a-f]{40,60})","text":"((?:[^"\\\x00-\x1f]|\\.){1,200000})",'
+                     rb'"complete":true')
+TERM_RE = re.compile(rb"\x1b\[35m\x1b\[3mcodex\x1b\[0m\x1b\[0m\r?\n([^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]{1,200000})")
 USER_RE = re.compile(rb'\{"type":"text","text":"((?:[^"\\\x00-\x1f]|\\.){1,200000})","text_elements":\[')
 CELL_RE = re.compile(rb'"(?:item_id":"(call_\w{16,64})","cell_id":"(\d+)"|cell_id":"(\d+)","parent_call_id":"(call_\w{16,64})")')
 CTRL_RE = re.compile(rb"[\x00-\x1f]")
@@ -125,6 +131,7 @@ class Carver:
         self.execs = {}     # exec_id -> dict(call_id, code)
         self.invocs = {}    # appel_id -> dict(exec_id, cell, tool, args)
         self.results = {}   # appel_id -> dict
+        self.printed = {}   # texte affiche par `codex exec` -> dict
         self.shell = {}     # commande -> (source, adresse)
         self.cells = {}     # numero de cellule -> {call_id} (telemetrie)
         self.turns = {}     # turn_id -> thread_id
@@ -147,10 +154,19 @@ class Carver:
             if old:
                 if new in variants:  # la nouvelle devient la principale, l'ancienne devient la variante
                     variants[variants.index(new)] = old
-                new["time"] = new.get("time") or old.get("time")
+                Carver._inherit(new, old)
             store[key] = new
-        elif not old.get("time"):
-            old["time"] = new.get("time")
+        else:
+            Carver._inherit(old, new)
+
+    @staticmethod
+    def _inherit(best, other):
+        """La copie gardee reprend de l'autre la session, et l'heure si elle manque ou n'est qu'a la seconde."""
+        t, u = best.get("time"), other.get("time")
+        if u and (not t or t == int(t) and u != int(u) and abs(u - t) < 60):
+            best["time"] = u
+        if other.get("turn") and not best.get("turn"):
+            best["turn"] = other["turn"]
 
     def feed(self, buf, base, limit, src):
         """Analyse buf (adresse base). Seuls les debuts < limit comptent, le reste est du recouvrement."""
@@ -162,6 +178,13 @@ class Carver:
         for m in AGENT_RE.finditer(buf):
             if m.start() < limit and not self._in_rollout(buf, m.start()):
                 self._text(m.group(2), m.group(1).decode(), "assistant", base + m.start(), m.end() - m.start(), src)
+        for m in KEPT_RE.finditer(buf):
+            if m.start() < limit and not self._in_rollout(buf, m.start()):
+                self._text(m.group(3), m.group(2).decode(), "assistant", base + m.start(), m.end() - m.start(), src,
+                           m.group(1).decode())
+        for m in TERM_RE.finditer(buf):
+            if m.start() < limit:
+                self._printed(m, base, src)
         for m in USER_RE.finditer(buf):
             if m.start() < limit and not self._in_rollout(buf, m.start()):
                 self._text(m.group(1), None, "user", base + m.start(), m.end() - m.start(), src)
@@ -187,14 +210,37 @@ class Carver:
         before = bytes(buf[max(0, pos - 2000):pos])
         return b'"ordinal":' in before[max(before.rfind(b"\n"), before.rfind(b"\x00")) + 1:]
 
-    def _text(self, raw, ident, role, addr, size, src):
+    def _printed(self, m, base, src):
+        """Reponse affichee par `codex exec`. Codex finit par un saut de ligne : s'il manque, la fin a ete ecrasee
+        et des octets etrangers peuvent suivre le texte."""
+        raw = m.group(1)
+        text = raw.decode("utf-8", "replace").split("\ufffd")[0].replace("\r\n", "\n")
+        whole = text.endswith("\n") and "\ufffd" not in raw.decode("utf-8", "replace")[:len(text)]
+        text, addr = text.strip(), base + m.start()
+        if len(text) >= 2:
+            self._keep(self.printed, text, {
+                "src": src, "addr": addr, "partial": not whole, "turn": None, "text": text, "time": None,
+                "spans": src == "phys" and addr // 4096 != (base + m.end() - 1) // 4096})
+
+    def _unseen_printed(self):
+        """Reponses affichees absentes des messages deja connus. Une copie entiere qui differe est toujours gardee ;
+        une copie abimee est ecartee si elle commence comme un texte connu."""
+        known = [e["text"].strip() for e in self.messages.values() if e["role"] == "assistant"]
+        for e in sorted(self.printed.values(), key=lambda e: (e["partial"], e["spans"], -len(e["text"]))):
+            t = e["text"]
+            if t in known or e["partial"] and any(k[:40] == t[:40] for k in known):
+                continue
+            known.append(t)
+            yield e
+
+    def _text(self, raw, ident, role, addr, size, src, turn=None):
         """Message au format interne de Codex (interface), sans heure pour l'utilisateur."""
         try:
             text = json.loads(b'"' + raw + b'"')
         except ValueError:
             return
         self._keep(self.messages, ident or "ui:" + text, {
-            "src": src, "addr": addr, "partial": False, "turn": None, "role": role, "text": text,
+            "src": src, "addr": addr, "partial": False, "turn": turn, "role": role, "text": text,
             "kinds": ["user.text"] if role == "user" else [], "time": id_time(ident),
             "spans": src == "phys" and addr // 4096 != (addr + size - 1) // 4096})
 
@@ -225,8 +271,9 @@ class Carver:
             e["time"] = e["time"] or id_time(obj.get("id"))
             if e["text"]:
                 self._keep(self.messages, obj.get("id") or e["text"][:200], e)
-        elif kind == "response.output_text.done":
-            e.update(role="assistant", text=str(obj.get("text") or ""), kinds=[])
+        elif kind.startswith("response."):
+            part = obj.get("part") if isinstance(obj.get("part"), dict) else obj
+            e.update(role="assistant", text=str(part.get("text") or ""), kinds=[], time=id_time(obj.get("item_id")))
             if e["text"] and obj.get("item_id"):
                 self._keep(self.messages, obj["item_id"], e)
         elif CALL_ID_RE.match(str(obj.get("call_id"))):
@@ -253,9 +300,10 @@ class Carver:
                 except ValueError:
                     continue
             return None
-        out = {"id": grab("id"), "role": grab("role"), "call_id": grab("call_id"), "name": grab("name")}
+        out = {"id": grab("id"), "role": grab("role"), "call_id": grab("call_id"), "name": grab("name"),
+               "item_id": grab("item_id")}
         body = grab("input" if kind == "custom_tool_call" else "arguments" if kind == "function_call" else "text")
-        if not body or len(body) < 20 or not out["id"]:
+        if not body or len(body) < 20 or not (out["id"] or out["item_id"]):
             return None
         out.update(content=body, output=body, input=body, text=body)
         return out
@@ -281,6 +329,8 @@ class Carver:
                 parsed = json.loads(args or "")
             except ValueError:
                 return
+            if isinstance(parsed, str):  # outil a texte libre (apply_patch) : l'argument est une chaine, pas un objet
+                args, parsed = parsed, {}
             if isinstance(parsed, dict) and inv:
                 self._keep(self.invocs, inv, dict(e, exec_id=second, tool=_utf8(tool) or "?", args=parsed, text=args,
                                                   cell=int(cell) if cell and cell.isdigit() else None))
@@ -326,6 +376,9 @@ class Carver:
                 else:
                     kind = "CONTEXTE" if e["text"].lstrip().startswith("<") else "PROMPT?"
             row(kind, e["time"], False, e["text"], e)
+
+        for e in self._unseen_printed():
+            row("AGENT?" if e["partial"] else "AGENT", None, False, e["text"], e, proof="TERMINAL")
 
         exec_call = {x: e["call_id"] for x, e in self.execs.items()}
         by_call, orphans = {}, []
@@ -389,7 +442,8 @@ class Carver:
             if js and not cmds and not done:
                 row("OUTIL", t, approx, js, dict(ref, turn=turn), call_id=cid, proof=level(None, cid) or "DEMANDEE")
             if out and not any(self.results.get(inv) for inv, _ in invs):
-                row("SORTIE", out["time"], False, out["text"], out, call_id=cid)
+                row("SORTIE", out["time"], False, out["text"], out, call_id=cid,
+                    cell=max((e["cell"] for _, e in invs if e["cell"] is not None), default=None))
         for inv, e in orphans:
             invocation(inv, e, None, True, "", None)
 

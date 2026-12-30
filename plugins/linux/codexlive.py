@@ -12,6 +12,8 @@ Colonne Preuve (COMMANDE / OUTIL), de la plus forte a la plus faible :
   REPONDUE   le script qui la contient a repondu (voir SORTIE), la commande seule n'est pas verifiee
   TRANSMISE  appel transmis a l'outil, pas de resultat retrouve
   DEMANDEE   seulement ecrite par le modele : l'execution n'est PAS prouvee
+Preuve TERMINAL (AGENT) : reponse affichee par `codex exec`, sans heure ni session. AGENT? : la fin a ete
+ecrasee, le texte peut etre etranger en partie ou en entier (memoire reutilisee).
 Heure precedee de ~ : heure de la sortie de l'appel, faute d'avoir celle de l'appel.
 Source phys : quelque part en RAM, processus d'origine inconnu. Avec --owners :
   phys:codex(3004)  page presente dans la memoire de ce processus
@@ -50,7 +52,7 @@ class CodexLive(interfaces.plugins.PluginInterface):
     """Reconstruit l'activite de Codex CLI depuis la RAM, sans rollout."""
 
     _required_framework_version = (2, 0, 0)
-    _version = (1, 1, 0)
+    _version = (1, 2, 0)
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
